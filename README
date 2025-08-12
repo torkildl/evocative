@@ -1,0 +1,9 @@
+# Evocative effects on family dynamics
+
+This repo contains files associated with the paper "Evocative effects on family dynamics" by Akimova et al.
+
+It contains R scripts and results. The R script data_preparation.R document merging of files and production of the analysis dataset. The R script "analysis_results_presentation.R" both estimates a large set of models, and visualizes the results. The results folder contain figures and tables.
+
+Any questions can by directed to Torkild Hovde Lyngstad (t.h.lyngstad@sosgeo.uio.no)
+
+
