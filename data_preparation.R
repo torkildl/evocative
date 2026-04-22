@@ -16,7 +16,6 @@ prefixit <- function(df,prefix, except = NULL) {
   setNames(df, nm=newnames)
 }
 
-
 myscale <- function(x) {
   return(as.vector(scale.default(x)))
 }
@@ -27,10 +26,9 @@ num_to_cm <- function(x) {
   return(cms)
 }
 
-
 ### STEPS in this script
-STEP1 = TRUE      # Create general trio data set
-STEP2 = TRUE       # Create final data set with outcome data
+STEP1 = FALSE      # Create general trio data set
+STEP2 = TRUE      # Create final data set with outcome data
 
 ###
 ### Step 1. Create general trio data set
@@ -107,7 +105,35 @@ if (STEP1==TRUE) {
     filter(!is.na(eduyears)) %>% 
     summarize(mean_eduyears = mean(eduyears), n_eduyears = n())
   
+  ### Parental divorce for the parents
+  theparents <- select(all_fams, child_w21_4035_lopenr_person, father_w21_4035_lopenr_person,mother_w21_4035_lopenr_person, child_cohort) %>% 
+    gather(parent,w21_4035_lopenr_person, mother_w21_4035_lopenr_person,father_w21_4035_lopenr_person) %>% 
+    left_join(select(fasteoppl, w21_4035_lopenr_person, bestemor_w21_4035_lopenr_person = mor_lnr))
+  marstat <- fread("../../../data/register/originals/W21_4035_SIVILSTAND_1975_2021.csv")
+  nrow(theparents)
+  parents_marstat <- theparents %>% left_join(prefixit(marstat,"bestemor_")) %>% 
+    select(-num_range("bestemor_sivilstand_",range = 2008:2021)) %>% 
+    group_by(w21_4035_lopenr_person) %>% 
+    gather(vyear, bestemor_sivstand, contains("sivilstand")) %>% 
+    mutate(bestemor_year = str_sub(vyear,start=-4)) %>% 
+    filter(!(bestemor_year>child_cohort)) %>% 
+    select(-vyear,) %>% 
+    group_by(w21_4035_lopenr_person, child_w21_4035_lopenr_person, bestemor_w21_4035_lopenr_person) %>% 
+    summarize(anypardiv = any(bestemor_sivstand %in% c(4,5)))  %>% 
+    select(-bestemor_w21_4035_lopenr_person)
 
+  pardiv <- select(all_fams, child_w21_4035_lopenr_person, father_w21_4035_lopenr_person,mother_w21_4035_lopenr_person) %>% 
+    left_join(rename(parents_marstat, father_pardiv = anypardiv), 
+              by=c(child_w21_4035_lopenr_person = "child_w21_4035_lopenr_person",
+                   father_w21_4035_lopenr_person = "w21_4035_lopenr_person")) %>% 
+    left_join(rename(parents_marstat, mother_pardiv = anypardiv), 
+              by=c(child_w21_4035_lopenr_person = "child_w21_4035_lopenr_person",
+                   mother_w21_4035_lopenr_person = "w21_4035_lopenr_person")) %>% 
+    mutate(anypardiv = if_else(father_pardiv | mother_pardiv,1,0)) %>% 
+    group_by(child_w21_4035_lopenr_person) %>% 
+    distinct
+
+  
   ### Add genetics variables
   # Contains both SENTRIXID and IID
   pcabatch <- fread(here("../../../data/genetics/MoBaPsychGen_v1/MoBaPsychGen_v1-ec-eur-batch-basic-qc-cov-noMoBaIDs.txt")) %>% 
@@ -119,12 +145,12 @@ if (STEP1==TRUE) {
     select(contains("IID"))
 
   ### PGIs
-  pgi_path <- here("pgi_output/")
-  pgi_files <-list.files(here("ready-pgis"),pattern = "*.all_score")
+  pgi_path <- here("/tsd/p1354/data/durable/data/genetics/evas_pgis")
+  pgi_files <-list.files(pgi_path,pattern = "*.all_score")
   length(pgi_files)
   
   read_pgi <- function(fn) {
-    nm <- str_c("pgi_",str_sub(fn,start=8,end=-11))
+    nm <- str_c("prsice_pgi_",str_sub(fn,start=8,end=-11))
     print(nm)
     df <- fread(input = here(pgi_path,fn)) %>% 
       setNames(nm=c("FID","IID",nm))
@@ -135,7 +161,27 @@ if (STEP1==TRUE) {
     map(~select(.x,contains("pgi_"))) %>% 
     bind_cols %>% bind_cols(select(pgi_dfs[[1]], FID, IID)) %>% 
     select(FID, IID, everything())
+
+  # sbayes PGIs
+  sbayes_path <- here("/tsd/p1354/data/durable/data/genetics/evas_pgis")
+  sbayes_files <-list.files(sbayes_path,pattern = "*.all_score")
+  length(sbayes_files)
   
+  read_sbayes <- function(fn) {
+    nm <- str_c("sbayes_pgi_",str_sub(fn,start=8,end=-11))
+    print(nm)
+    df <- fread(input = here(sbayes_path,fn)) %>% 
+      setNames(nm=c("FID","IID",nm))
+  }
+  
+  sbayes_dfs <-map(sbayes_files, read_sbayes)
+  all_sbayes <- sbayes_dfs %>% 
+    map(~select(.x,contains("sbayes_pgi_"))) %>% 
+    bind_cols %>% bind_cols(select(sbayes_dfs[[1]], FID, IID)) %>% 
+    mutate(across(-c(FID, IID), ~as.numeric(scale(.)))) %>% 
+    select(FID, IID, everything()) 
+  
+    
   nrow(famfile)  
   child_focal_genetics <- prefixit(pcabatch, prefix="child_") %>%
     left_join(select(child_sentrix, -child_BATCH), by=c(child_SENTRIXID = "child_SENTRIX_ID")) %>% 
@@ -143,6 +189,9 @@ if (STEP1==TRUE) {
     left_join(prefixit(all_pgis,"child_"), by="child_IID") %>% 
     left_join(prefixit(all_pgis,"mother_"), by="mother_IID") %>% 
     left_join(prefixit(all_pgis,"father_"), by="father_IID") %>% 
+    left_join(prefixit(all_sbayes,"child_"), by="child_IID") %>% 
+    left_join(prefixit(all_sbayes,"mother_"), by="mother_IID") %>% 
+    left_join(prefixit(all_sbayes,"father_"), by="father_IID") %>% 
     left_join(prefixit(pcasonly,"mother_"), by="mother_IID") %>% 
     left_join(prefixit(pcasonly,"father_"), by="father_IID") %>% 
     filter(!is.na(PREG_ID_2796), !is.na(BARN_NR))
@@ -152,10 +201,11 @@ if (STEP1==TRUE) {
   nrow(all_fams)
   complete_trios <- all_fams %>% 
     left_join(sesvars) %>% 
+    left_join(pardiv, c("child_w21_4035_lopenr_person","father_w21_4035_lopenr_person","mother_w21_4035_lopenr_person")) %>% 
     left_join(child_focal_genetics) %>%
-    filter(!is.na(child_pgi_adhd)) %>% 
-    filter(!is.na(mother_pgi_adhd)) %>% 
-    filter(!is.na(father_pgi_adhd)) %>% 
+    filter(!is.na(child_prsice_pgi_adhd)) %>% 
+    filter(!is.na(mother_prsice_pgi_adhd)) %>% 
+    filter(!is.na(father_prsice_pgi_adhd)) %>% 
     group_by(child_w21_4035_lopenr_person) %>% 
     slice(1) %>% 
     ungroup %>% 
